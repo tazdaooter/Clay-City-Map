@@ -166,16 +166,24 @@ ATEX.wrapS=ATEX.wrapT=THREE.ClampToEdgeWrapping;
 const MAT=new THREE.MeshLambertMaterial({map:ATEX});
 MAT.onBeforeCompile=function(sh){
   sh.vertexShader=sh.vertexShader
-    .replace('#include <common>','#include <common>\nattribute float aScale;\nattribute float aTile;')
+    .replace('#include <common>','#include <common>\nattribute float aScale;\nattribute float aTile;\nvarying float vTile;')
     .replace('#include <uv_vertex>',[
       'vec3 isz=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));',
       'vec3 an=abs(normal);',
       'vec2 rp;',
       'if(an.x>0.5)rp=vec2(isz.z,isz.y);else if(an.y>0.5)rp=vec2(isz.x,isz.z);else rp=vec2(isz.x,isz.y);',
-      'vec2 f=fract(uv*(rp/aScale));',
+      'vUv=uv*(rp/aScale);',
+      'vTile=aTile;'
+    ].join('\n'));
+  sh.fragmentShader=sh.fragmentShader
+    .replace('#include <common>','#include <common>\nvarying float vTile;')
+    .replace('#include <map_fragment>',[
+      'vec2 f=fract(vUv);',
       'f=f*(1.0-1.0/64.0)+0.5/64.0;',
-      'vec2 bs=vec2(mod(aTile,8.0),7.0-floor(aTile/8.0))/8.0;',
-      'vUv=bs+f/8.0;'
+      'vec2 bs=vec2(mod(vTile,8.0),7.0-floor(vTile/8.0))/8.0;',
+      'vec4 texelColor=texture2D(map,bs+f/8.0);',
+      'texelColor=mapTexelToLinear(texelColor);',
+      'diffuseColor*=texelColor;'
     ].join('\n'));
 };
 const colliders=[];
