@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>New York RP Map</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#9fb6c9;font-family:sans-serif;touch-action:none}
+  #hud{position:fixed;top:10px;left:10px;color:#fff;background:#0008;padding:6px 10px;border-radius:6px;font-size:14px;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="hud">Loading...</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ---------- scene ----------
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x9fb6c9);
+scene.fog=new THREE.Fog(0x9fb6c9,120,700);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.1,1000);
+const renderer=new THREE.WebGLRenderer({antialias:false});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x556655,1.0));
+const sun=new THREE.DirectionalLight(0xfff2d6,0.8);
+sun.position.set(200,400,100);
+scene.add(sun);
+
+// ---------- tiny painted textures (64x64, drawn with code) ----------
+function paint(fn){
+  const c=document.createElement('canvas');c.width=c.height=64;
+  const g=c.getContext('2d');fn(g);
+  const t=new THREE.CanvasTexture(c);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping;
+  t.magFilter=THREE.NearestFilter;
+  return t;
+}
+function noise(g,amt){
+  for(let i=0;i<260;i++){
+    const v=Math.random()*amt;
+    g.fillStyle='rgba('+(Math.random()<.5?'0,0,0':'255,255,255')+','+v+')';
+    g.fillRect(Math.random()*64,Math.random()*64,2,2);
+  }
+}
+function brickTex(base,mortar){return paint(g=>{
+  g.fillStyle=mortar;g.fillRect(0,0,64,64);
+  for(let r=0;r<8;r++)for(let c=0;c<4;c++){
+    const off=(r%2)*8;
+    g.fillStyle=base;
+    g.fillRect(c*16+off+1,r*8+1,14,6);
+  }
+  noise(g,.18);
+});}
+function glassTex(base,frame){return paint(g=>{
+  g.fillStyle=frame;g.fillRect(0,0,64,64);
+  for(let r=0;r<4;r++)for(let c=0;c<4;c++){
+    g.fillStyle=base;g.fillRect(c*16+2,r*16+2,12,12);
+    g.fillStyle='rgba(255,255,255,.25)';g.fillRect(c*16+2,r*16+2,12,4);
+  }
+});}
+function windowWallTex(wall,win){return paint(g=>{
+  g.fillStyle=wall;g.fillRect(0,0,64,64);
+  for(let r=0;r<2;r++)for(let c=0;c<2;c++){
+    g.fillStyle='#2a2f38';g.fillRect(c*32+8,r*32+7,16,18);
+    g.fillStyle=win;g.fillRect(c*32+9,r*32+8,14,16);
+    g.fillStyle='#2a2f38';g.fillRect(c*32+15,r*32+8,2,16);
+  }
+  noise(g,.1);
+});}
+function sidingTex(base){return paint(g=>{
+  g.fillStyle=base;g.fillRect(0,0,64,64);
+  for(let r=0;r<8;r++){g.fillStyle='rgba(0,0,0,.14)';g.fillRect(0,r*8+6,64,2);}
+  noise(g,.08);
+});}
+function asphaltTex(){return paint(g=>{
+  g.fillStyle='#2e2e31';g.fillRect(0,0,64,64);noise(g,.35);
+});}
+function walkTex(){return paint(g=>{
+  g.fillStyle='#a9a9a4';g.fillRect(0,0,64,64);
+  g.fillStyle='#8c8c88';g.fillRect(0,0,64,2);g.fillRect(0,0,2,64);g.fillRect(0,32,64,1);g.fillRect(32,0,1,64);
+  noise(g,.15);
+});}
+function grassTex(){return paint(g=>{
+  g.fillStyle='#5c8f4a';g.fillRect(0,0,64,64);
+  for(let i=0;i<140;i++){g.fillStyle=Math.random()<.5?'#4c7d3c':'#6ea25a';g.fillRect(Math.random()*64,Math.random()*64,1,3);}
+});}
+function concreteTex(){return paint(g=>{
+  g.fillStyle='#7b7d80';g.fillRect(0,0,64,64);noise(g,.25);
+});}
+function roofTex(){return paint(g=>{
+  g.fillStyle='#3b3b3e';g.fillRect(0,0,64,64);noise(g,.3);
+});}
+function floorTex(){return paint(g=>{
+  g.fillStyle='#8a7d6c';g.fillRect(0,0,64,64);
+  for(let i=0;i<8;i++){g.fillStyle='rgba(0,0,0,.18)';g.fillRect(0,i*8,64,1);}
+  noise(g,.1);
+});}
+
+// ---------- material cache: one mesh per material ----------
+const mats={};
+function mat(key,tex,rx,ry,color){
+  if(!mats[key]){
+    const t=tex.clone();t.needsUpdate=true;t.repeat.set(rx,ry);
+    mats[key]={m:new THREE.MeshLambertMaterial({map:t,color:color||0xffffff}),items:[]};
+  }
+  return mats[key];
+}
+
+// Box with world-scaled UVs so textures tile at a steady size on every face.
+const colliders=[];
+function box(M,x,y,z,w,h,d,solid,scale){
+  M.items.push([x,y,z,w,h,d,scale||4]);
+  if(solid)colliders.push([x-w/2,x+w/2,z-d/2,z+d/2,y-h/2,y+h/2]);
+}
+function flush(){
+  for(const k in mats){
+    const M=mats[k],pos=[],uv=[],idx=[];let n=0;
+    for(const [x,y,z,w,h,d,s] of M.items){
+      const a=x-w/2,b=x+w/2,e=y-h/2,f=y+h/2,g=z-d/2,q=z+d/2;
+      const faces=[
+        [[a,e,q],[b,e,q],[b,f,q],[a,f,q],w/s,h/s],
+        [[b,e,g],[a,e,g],[a,f,g],[b,f,g],w/s,h/s],
+        [[a,e,g],[a,e,q],[a,f,q],[a,f,g],d/s,h/s],
+        [[b,e,q],[b,e,g],[b,f,g],[b,f,q],d/s,h/s],
+        [[a,f,q],[b,f,q],[b,f,g],[a,f,g],w/s,d/s],
+        [[a,e,g],[b,e,g],[b,e,q],[a,e,q],w/s,d/s]
+      ];
+      for(const F of faces){
+        for(let i=0;i<4;i++)pos.push(...F[i]);
+        uv.push(0,0,F[4],0,F[4],F[5],0,F[5]);
+        idx.push(n,n+1,n+2,n,n+2,n+3);n+=4;
+      }
+    }
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex(idx);geo.computeVertexNormals();
+    scene.add(new THREE.Mesh(geo,M.m));
+  }
+}
+
+// ---------- materials ----------
+// UV repeat is 1 because box() already scales UVs by world size.
+const T={
+  asphalt:mat('asphalt',asphaltTex(),1,1),
+  walk:mat('walk',walkTex(),1,1),
+  grass:mat('grass',grassTex(),1,1),
+  concrete:mat('concrete',concreteTex(),1,1),
+  roof:mat('roof',roofTex(),1,1),
+  floor:mat('floor',floorTex(),1,1),
+  slab:mat('slab',concreteTex(),1,1),
+  stoneGround:mat('stoneGround',concreteTex(),1,1),
+  yellow:mat('yellow',paint(g=>{g.fillStyle='#e8d34a';g.fillRect(0,0,64,64);}),1,1),
+  water:mat('water',paint(g=>{g.fillStyle='#3f6f9a';g.fillRect(0,0,64,64);noise(g,.2);}),1,1),
+  steel:mat('steel',paint(g=>{g.fillStyle='#6b6b70';g.fillRect(0,0,64,64);noise(g,.2);}),1,1),
+  spire:mat('spire',glassTex('#8fb0c8','#5a6a78'),1,1),
+  brick1:mat('brick1',brickTex('#8a4b3a','#5b3a30'),1,1),
+  brick2:mat('brick2',brickTex('#9a5a45','#5b3a30'),1,1),
+  brick3:mat('brick3',brickTex('#7a4234','#4a2f28'),1,1),
+  brown1:mat('brown1',brickTex('#7b4a3c','#4a3028'),1,1),
+  brown2:mat('brown2',brickTex('#6a3f33','#42291f'),1,1),
+  glass1:mat('glass1',glassTex('#5d86a6','#2d3a46'),1,1),
+  glass2:mat('glass2',glassTex('#7fa6c4','#3a4a58'),1,1),
+  glass3:mat('glass3',glassTex('#4f7390','#27323d'),1,1),
+  stone1:mat('stone1',windowWallTex('#b8b0a0','#cfe0ee'),1,1),
+  stone2:mat('stone2',windowWallTex('#a89f8e','#f4e6a8'),1,1),
+  stone3:mat('stone3',windowWallTex('#c4bcae','#cfe0ee'),1,1),
+  side1:mat('side1',sidingTex('#d9d2c0'),1,1),
+  side2:mat('side2',sidingTex('#c9d6c3'),1,1),
+  side3:mat('side3',sidingTex('#b9c7d6'),1,1),
+  side4:mat('side4',sidingTex('#e0cfc0'),1,1)
+};
+const BRICKS=[T.brick1,T.brick2,T.brick3];
+const GLASSES=[T.glass1,T.glass2,T.glass3];
+const STONES=[T.stone1,T.stone2,T.stone3];
+const HOUSES=[T.side1,T.side2,T.side3,T.side4];
+const BROWNS=[T.brown1,T.brown2];
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+
+// ---------- ground and roads ----------
+const D={
+  yonkers:{x0:-1000,z0:-1000,ground:T.grass,name:'Yonkers'},
+  bronx:{x0:0,z0:-1000,ground:T.concrete,name:'The Bronx'},
+  manhattan:{x0:-1000,z0:0,ground:T.walk,name:'Manhattan'},
+  brooklyn:{x0:0,z0:0,ground:T.concrete,name:'Brooklyn'}
+};
+for(const k in D){const d=D[k];box(d.ground,d.x0+500,-0.5,d.z0+500,1000,1,1000,false,8);}
+function roads(d,sx,sz,w){
+  for(let x=d.x0+sx/2;x<d.x0+1000;x+=sx){
+    box(T.asphalt,x,0.05,d.z0+500,w,0.1,1000,false,6);
+    box(T.yellow,x,0.11,d.z0+500,0.3,0.04,1000,false,6);
+  }
+  for(let z=d.z0+sz/2;z<d.z0+1000;z+=sz){
+    box(T.asphalt,d.x0+500,0.06,z,1000,0.1,w,false,6);
+    box(T.yellow,d.x0+500,0.12,z,1000,0.04,0.3,false,6);
+  }
+}
+roads(D.yonkers,120,120,14);
+roads(D.bronx,90,90,14);
+roads(D.manhattan,80,200,16);
+roads(D.brooklyn,100,100,14);
+
+// ---------- hollow building with a door on the south (+z) wall ----------
+function building(cx,cz,w,d,floors,M){
+  const Tk=0.4,FH=3.5,H=floors*FH,DW=2.4,DH=2.8,y=H/2,s=4;
+  box(M,cx,y,cz-d/2+Tk/2,w,H,Tk,true,s);
+  box(M,cx-w/2+Tk/2,y,cz,Tk,H,d,true,s);
+  box(M,cx+w/2-Tk/2,y,cz,Tk,H,d,true,s);
+  const sw=(w-DW)/2;
+  box(M,cx-DW/2-sw/2,y,cz+d/2-Tk/2,sw,H,Tk,true,s);
+  box(M,cx+DW/2+sw/2,y,cz+d/2-Tk/2,sw,H,Tk,true,s);
+  box(M,cx,DH+(H-DH)/2,cz+d/2-Tk/2,DW,H-DH,Tk,true,s);
+  box(T.floor,cx,0.1,cz,w-Tk*2,0.2,d-Tk*2,false,3);
+  box(T.roof,cx,H+0.15,cz,w,0.3,d,true,4);
+  for(let f=1;f<floors;f++)box(T.floor,cx+1.5,f*FH,cz,w-Tk*2-3,0.25,d-Tk*2,true,3);
+  box(T.slab,cx,0.04,cz+d/2+1.2,DW+1.5,0.08,2.4,false,2);
+}
+function blocks(d,sx,sz,rw,fn){
+  for(let bx=d.x0;bx<d.x0+1000-sx+1;bx+=sx)for(let bz=d.z0;bz<d.z0+1000-sz+1;bz+=sz)
+    fn(bx+rw/2+3,bx+sx-rw/2-3,bz+rw/2+3,bz+sz-rw/2-3);
+}
+
+// Yonkers: suburban houses with siding
+blocks(D.yonkers,120,120,14,(x0,x1,z0,z1)=>{
+  const n=3,lw=(x1-x0)/n;
+  for(let i=0;i<n;i++){
+    const w=12+Math.random()*4,dd=12+Math.random()*4;
+    building(x0+lw*(i+.5),z1-dd/2-4,w,dd,Math.random()<.2?3:2,pick(HOUSES));
+    building(x0+lw*(i+.5),z0+dd/2+4,w,dd,2,pick(HOUSES));
+  }
+});
+// Bronx: brick walk-ups and project towers
+blocks(D.bronx,90,90,14,(x0,x1,z0,z1)=>{
+  if(Math.random()<.15){building((x0+x1)/2,(z0+z1)/2,26,16,14,pick(BRICKS));}
+  else{const n=3,lw=(x1-x0)/n;for(let i=0;i<n;i++){
+    building(x0+lw*(i+.5),z1-9,lw-1,14,4+Math.floor(Math.random()*2),pick(BRICKS));
+    building(x0+lw*(i+.5),z0+9,lw-1,14,4+Math.floor(Math.random()*2),pick(BRICKS));}}
+});
+// Manhattan: glass towers and stone buildings with windows
+blocks(D.manhattan,80,200,16,(x0,x1,z0,z1)=>{
+  const n=2,lw=(x1-x0)/n;
+  for(let i=0;i<n;i++)for(let j=0;j<3;j++){
+    const zz=z0+(z1-z0)*(j+.5)/3,tall=Math.random()<.35;
+    building(x0+lw*(i+.5),zz,lw-1.5,(z1-z0)/3-2,tall?22+Math.floor(Math.random()*20):8+Math.floor(Math.random()*8),tall?pick(GLASSES):pick(STONES));
+  }
+});
+// Brooklyn: brownstone rows
+blocks(D.brooklyn,100,100,14,(x0,x1,z0,z1)=>{
+  const n=6,lw=(x1-x0)/n,M=pick(BROWNS);
+  for(let i=0;i<n;i++){
+    building(x0+lw*(i+.5),z1-10,lw-.2,16,3+Math.floor(Math.random()*2),M);
+    building(x0+lw*(i+.5),z0+10,lw-.2,16,3+Math.floor(Math.random()*2),M);
+  }
+});
+
+// ---------- landmarks (GTA-style stand-ins) ----------
+box(T.grass,-500,0.25,500,160,0.4,320,false,6);
+box(T.spire,-760,90,300,30,180,30,true,6);
+box(T.spire,-760,190,300,6,40,6,true,6);
+box(T.steel,-20,6,500,120,1.2,18,true,6);
+box(T.steel,-80,30,500,3,60,3,true,6);
+box(T.steel,40,30,500,3,60,3,true,6);
+box(T.concrete,500,6,-500,90,12,6,true,6);
+box(T.concrete,500,6,-420,90,12,6,true,6);
+box(T.concrete,455,6,-460,6,12,80,true,6);
+box(T.concrete,545,6,-460,6,12,80,true,6);
+box(T.water,-990,0.15,-500,20,0.3,1000,false,8);
+
+flush();
+
+// ---------- player ----------
+const player={x:-500,y:1.7,z:480,yaw:0,pitch:0};
+const keys={};
+addEventListener('keydown',e=>keys[e.code]=true);
+addEventListener('keyup',e=>keys[e.code]=false);
+let dragging=false,lx=0,ly=0;
+const touchMove={x:0,z:0},moveStart={x:0,y:0};
+addEventListener('pointerdown',e=>{
+  dragging=true;lx=e.clientX;ly=e.clientY;
+  if(e.clientX<=innerWidth/2&&e.pointerType!=='mouse'){moveStart.x=e.clientX;moveStart.y=e.clientY;}
+});
+addEventListener('pointerup',()=>{dragging=false;touchMove.x=0;touchMove.z=0;});
+addEventListener('pointermove',e=>{
+  if(!dragging)return;
+  if(e.pointerType==='mouse'||e.clientX>innerWidth/2){
+    player.yaw-=(e.clientX-lx)*0.005;
+    player.pitch=Math.max(-1.4,Math.min(1.4,player.pitch-(e.clientY-ly)*0.005));
+  }else{
+    touchMove.x=Math.max(-1,Math.min(1,(e.clientX-moveStart.x)/60));
+    touchMove.z=Math.max(-1,Math.min(1,(e.clientY-moveStart.y)/60));
+  }
+  lx=e.clientX;ly=e.clientY;
+});
+
+function hits(x,z){
+  for(const w of colliders){
+    if(x>w[0]-.4&&x<w[1]+.4&&z>w[2]-.4&&z<w[3]+.4&&player.y>w[4]&&player.y-1.6<w[5])return true;
+  }
+  return false;
+}
+
+const hud=document.getElementById('hud');
+let last=performance.now();
+function loop(t){
+  const dt=Math.min(0.05,(t-last)/1000);last=t;
+  let f=0,s=0;
+  if(keys.KeyW||keys.ArrowUp)f+=1;
+  if(keys.KeyS||keys.ArrowDown)f-=1;
+  if(keys.KeyA||keys.ArrowLeft)s-=1;
+  if(keys.KeyD||keys.ArrowRight)s+=1;
+  f-=touchMove.z;s+=touchMove.x;
+  const sp=(keys.ShiftLeft?10:5)*dt;
+  const dx=(Math.sin(player.yaw)*-f+Math.cos(player.yaw)*s)*sp;
+  const dz=(Math.cos(player.yaw)*-f-Math.sin(player.yaw)*s)*sp;
+  if(!hits(player.x+dx,player.z))player.x+=dx;
+  if(!hits(player.x,player.z+dz))player.z+=dz;
+  player.x=Math.max(-995,Math.min(995,player.x));
+  player.z=Math.max(-995,Math.min(995,player.z));
+  camera.position.set(player.x,player.y,player.z);
+  camera.rotation.order='YXZ';
+  camera.rotation.y=player.yaw;
+  camera.rotation.x=player.pitch;
+  const dn=player.x<0?(player.z<0?D.yonkers.name:D.manhattan.name):(player.z<0?D.bronx.name:D.brooklyn.name);
+  hud.textContent=dn+'  |  '+Math.round(player.x)+', '+Math.round(player.z);
+  renderer.render(scene,camera);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body>
+</html>
