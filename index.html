@@ -16,11 +16,11 @@
 // ---------- scene ----------
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9fb6c9);
-scene.fog=new THREE.Fog(0x9fb6c9,120,700);
-const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.1,1000);
+scene.fog=new THREE.Fog(0x9fb6c9,120*S,700*S);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.05,500);
 const renderer=new THREE.WebGLRenderer({antialias:false});
 renderer.setSize(innerWidth,innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.setPixelRatio(1);
 document.body.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xffffff,0x556655,1.0));
 const sun=new THREE.DirectionalLight(0xfff2d6,0.8);
@@ -109,8 +109,10 @@ function mat(key,tex,rx,ry,color){
 
 // Box with world-scaled UVs so textures tile at a steady size on every face.
 const colliders=[];
+const S=0.5; // the whole map is built at half size (1 unit = 2 m), same look
 function box(M,x,y,z,w,h,d,solid,scale){
-  M.items.push([x,y,z,w,h,d,scale||4]);
+  x*=S;y*=S;z*=S;w*=S;h*=S;d*=S;
+  M.items.push([x,y,z,w,h,d,(scale||4)*S]);
   if(solid)colliders.push([x-w/2,x+w/2,z-d/2,z+d/2,y-h/2,y+h/2]);
 }
 function flush(){
@@ -213,7 +215,6 @@ function building(cx,cz,w,d,floors,M){
   box(M,cx,DH+(H-DH)/2,cz+d/2-Tk/2,DW,H-DH,Tk,true,s);
   box(T.floor,cx,0.1,cz,w-Tk*2,0.2,d-Tk*2,false,3);
   box(T.roof,cx,H+0.15,cz,w,0.3,d,true,4);
-  for(let f=1;f<floors;f++)box(T.floor,cx+1.5,f*FH,cz,w-Tk*2-3,0.25,d-Tk*2,true,3);
   box(T.slab,cx,0.04,cz+d/2+1.2,DW+1.5,0.08,2.4,false,2);
 }
 function blocks(d,sx,sz,rw,fn){
@@ -270,7 +271,7 @@ box(T.water,-990,0.15,-500,20,0.3,1000,false,8);
 flush();
 
 // ---------- player ----------
-const player={x:-500,y:1.7,z:480,yaw:0,pitch:0};
+const player={x:-500*S,y:1.7*S,z:480*S,yaw:0,pitch:0};
 const keys={};
 addEventListener('keydown',e=>keys[e.code]=true);
 addEventListener('keyup',e=>keys[e.code]=false);
@@ -295,7 +296,7 @@ addEventListener('pointermove',e=>{
 
 function hits(x,z){
   for(const w of colliders){
-    if(x>w[0]-.4&&x<w[1]+.4&&z>w[2]-.4&&z<w[3]+.4&&player.y>w[4]&&player.y-1.6<w[5])return true;
+    if(x>w[0]-.4*S&&x<w[1]+.4*S&&z>w[2]-.4*S&&z<w[3]+.4*S&&player.y>w[4]&&player.y-1.6*S<w[5])return true;
   }
   return false;
 }
@@ -315,8 +316,8 @@ function loop(t){
   const dz=(Math.cos(player.yaw)*-f-Math.sin(player.yaw)*s)*sp;
   if(!hits(player.x+dx,player.z))player.x+=dx;
   if(!hits(player.x,player.z+dz))player.z+=dz;
-  player.x=Math.max(-995,Math.min(995,player.x));
-  player.z=Math.max(-995,Math.min(995,player.z));
+  player.x=Math.max(-995*S,Math.min(995*S,player.x));
+  player.z=Math.max(-995*S,Math.min(995*S,player.z));
   camera.position.set(player.x,player.y,player.z);
   camera.rotation.order='YXZ';
   camera.rotation.y=player.yaw;
