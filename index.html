@@ -27,6 +27,8 @@
 <button id="run" type="button">RUN</button>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
+(function boot(){
+if(typeof THREE==='undefined'){setTimeout(boot,50);return;}
 const S=0.47; // the whole map is built at half size (1 unit ≈ 2 m), same look
 // ---------- scene ----------
 const scene=new THREE.Scene();
@@ -429,6 +431,7 @@ function loop(t){
 }
 requestAnimationFrame(loop);
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+})();
 </script>
 </body>
 </html>
