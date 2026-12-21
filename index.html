@@ -109,7 +109,7 @@ function mat(key,tex,rx,ry,color){
 
 // Box with world-scaled UVs so textures tile at a steady size on every face.
 const colliders=[];
-const S=0.5; // the whole map is built at half size (1 unit = 2 m), same look
+const S=0.47; // the whole map is built at half size (1 unit ≈ 2 m), same look
 function box(M,x,y,z,w,h,d,solid,scale){
   x*=S;y*=S;z*=S;w*=S;h*=S;d*=S;
   M.items.push([x,y,z,w,h,d,(scale||4)*S]);
@@ -125,8 +125,7 @@ function flush(){
         [[b,e,g],[a,e,g],[a,f,g],[b,f,g],w/s,h/s],
         [[a,e,g],[a,e,q],[a,f,q],[a,f,g],d/s,h/s],
         [[b,e,q],[b,e,g],[b,f,g],[b,f,q],d/s,h/s],
-        [[a,f,q],[b,f,q],[b,f,g],[a,f,g],w/s,d/s],
-        [[a,e,g],[b,e,g],[b,e,q],[a,e,q],w/s,d/s]
+        [[a,f,q],[b,f,q],[b,f,g],[a,f,g],w/s,d/s]
       ];
       for(const F of faces){
         for(let i=0;i<4;i++)pos.push(...F[i]);
