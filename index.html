@@ -26,15 +26,16 @@
 <div id="pad"><div id="knob"></div></div>
 <button id="run" type="button">RUN</button>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="character.js?v=1"></script>
 <script>
 (function boot(){
-if(typeof THREE==='undefined'){setTimeout(boot,50);return;}
+if(typeof THREE==='undefined'||typeof StickCharacter==='undefined'){setTimeout(boot,50);return;}
 const S=0.47; // the whole map is built at half size (1 unit ≈ 2 m), same look
 // ---------- scene ----------
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9fb6c9);
 scene.fog=new THREE.Fog(0x9fb6c9,120*S,700*S);
-const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.05,500);
+const camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,0.05,500);
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
 renderer.setSize(innerWidth,innerHeight);
 renderer.setPixelRatio(1);
@@ -187,11 +188,24 @@ MAT.onBeforeCompile=function(sh){
     ].join('\n'));
 };
 const colliders=[];
+// a coarse grid over the solid boxes so a hit test touches a handful of them
+const CELL=12;
+const cgrid=new Map();
+const ckey=(ix,iz)=>ix*32768+iz;
+function addCollider(c){
+  colliders.push(c);
+  for(let ix=Math.floor(c[0]/CELL);ix<=Math.floor(c[1]/CELL);ix++)
+    for(let iz=Math.floor(c[2]/CELL);iz<=Math.floor(c[3]/CELL);iz++){
+      const k=ckey(ix,iz);let a=cgrid.get(k);
+      if(!a){a=[];cgrid.set(k,a);}
+      a.push(c);
+    }
+}
 const boxes=[]; // 8 numbers a box: x, y, z, w, h, d, texture repeat size, pool slot
 function box(M,x,y,z,w,h,d,solid,scale){
   x*=S;y*=S;z*=S;w*=S;h*=S;d*=S;
   boxes.push(x,y,z,w,h,d,(scale||4)*S,M.tile);
-  if(solid)colliders.push([x-w/2,x+w/2,z-d/2,z+d/2,y-h/2,y+h/2]);
+  if(solid)addCollider([x-w/2,x+w/2,z-d/2,z+d/2,y-h/2,y+h/2]);
 }
 let freeCityBuffers=null;
 function flush(){
@@ -338,8 +352,37 @@ box(T.water,-990,0.15,-500,20,0.3,1000,false,8);
 
 flush();
 
-// ---------- player ----------
-const player={x:-500*S,y:1.7*S,z:480*S,yaw:0,pitch:0};
+// ---------- the Stick Mayhem character on the map ----------
+const player={x:-500*S,y:0,z:480*S,yaw:0,pitch:0,vy:0,grounded:true};
+const EYE=1.7*S, TALL=1.8*S, RAD=0.35*S;
+const WALK=4.5*S, SPRINT=6.8*S, GRAV=18*S, JUMP=5.2*S;
+const CAM_D=3.4*S, CAM_H=0.55*S, CAM_S=0.40*S; // hip: 3.4 m back, 0.55 m over the eyes, 0.40 m right
+const hero=StickCharacter.build({color:0x2f3540});
+hero.root.scale.setScalar(S); // 1.8 m tall, 1 unit ≈ 2 m
+scene.add(hero.root);
+let heroState='idle',charYaw=Math.PI,animPhase=0,jumpTap=false;
+
+function hits(x,z){
+  const x0=Math.floor((x-RAD)/CELL),x1=Math.floor((x+RAD)/CELL);
+  const z0=Math.floor((z-RAD)/CELL),z1=Math.floor((z+RAD)/CELL);
+  for(let ix=x0;ix<=x1;ix++)for(let iz=z0;iz<=z1;iz++){
+    const a=cgrid.get(ckey(ix,iz));if(!a)continue;
+    for(const w of a){
+      if(x>w[0]-RAD&&x<w[1]+RAD&&z>w[2]-RAD&&z<w[3]+RAD&&player.y<w[5]-0.01&&player.y+TALL>w[4]+0.01)return true;
+    }
+  }
+  return false;
+}
+(function freeSpawn(){ // stand somewhere clear around the start point
+  const sx=player.x,sz=player.z;
+  for(let r=0;r<80;r+=0.5){
+    for(let a=0;a<Math.PI*2;a+=Math.PI/16){
+      const x=sx+Math.cos(a)*r,z=sz+Math.sin(a)*r;
+      if(!hits(x,z)){player.x=x;player.z=z;return;}
+    }
+  }
+})();
+
 const keys={};
 addEventListener('keydown',e=>{
   if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight'].indexOf(e.code)>=0)e.preventDefault();
@@ -347,10 +390,10 @@ addEventListener('keydown',e=>{
 });
 addEventListener('keyup',e=>keys[e.code]=false);
 
-// ---------- touch: joystick to move, RUN button to sprint, drag to look ----------
+// ---------- touch: joystick to move, RUN button to sprint, drag to look, tap to jump ----------
 const canvas=renderer.domElement,pad=document.getElementById('pad'),knob=document.getElementById('knob'),run=document.getElementById('run');
 const touch={x:0,z:0,sprint:false};
-let joyId=null,joyOx=0,joyOy=0,lookId=null,lx=0,ly=0,runId=null;
+let joyId=null,joyOx=0,joyOy=0,lookId=null,lx=0,ly=0,runId=null,tapT=0,tapX=0,tapY=0,tapOk=false;
 const REACH=40;
 function joySet(e){
   let dx=e.clientX-joyOx,dy=e.clientY-joyOy;
@@ -382,18 +425,23 @@ canvas.addEventListener('pointerdown',function(e){
   if(lookId!==null)return;
   e.preventDefault();
   lookId=e.pointerId;lx=e.clientX;ly=e.clientY;
+  tapT=performance.now();tapX=e.clientX;tapY=e.clientY;tapOk=true;
   try{canvas.setPointerCapture(e.pointerId);}catch(_){}
 });
 canvas.addEventListener('pointermove',function(e){
   if(e.pointerId!==lookId)return;
   e.preventDefault();
+  if(Math.abs(e.clientX-tapX)+Math.abs(e.clientY-tapY)>10)tapOk=false;
   player.yaw-=(e.clientX-lx)*0.005;
   player.pitch=Math.max(-1.4,Math.min(1.4,player.pitch-(e.clientY-ly)*0.005));
   lx=e.clientX;ly=e.clientY;
 });
 function endPtr(e){
   if(e.pointerId===joyId){joyId=null;touch.x=0;touch.z=0;knob.style.transform='';}
-  if(e.pointerId===lookId)lookId=null;
+  if(e.pointerId===lookId){
+    if(tapOk&&performance.now()-tapT<260)jumpTap=true;
+    lookId=null;
+  }
   if(e.pointerId===runId){runId=null;touch.sprint=false;run.classList.remove('on');}
 }
 addEventListener('pointerup',endPtr);
@@ -401,15 +449,14 @@ addEventListener('pointercancel',endPtr);
 document.addEventListener('gesturestart',e=>e.preventDefault());
 document.addEventListener('contextmenu',e=>e.preventDefault());
 
-function hits(x,z){
-  for(const w of colliders){
-    if(x>w[0]-.4*S&&x<w[1]+.4*S&&z>w[2]-.4*S&&z<w[3]+.4*S&&player.y>w[4]&&player.y-1.6*S<w[5])return true;
-  }
-  return false;
-}
-
 const hud=document.getElementById('hud');
 let last=performance.now(),primed=false;
+function inSolid(x,y,z){
+  const a=cgrid.get(ckey(Math.floor(x/CELL),Math.floor(z/CELL)));
+  if(!a)return false;
+  for(const w of a){if(x>w[0]&&x<w[1]&&z>w[2]&&z<w[3]&&y>w[4]&&y<w[5])return true;}
+  return false;
+}
 function loop(t){
   const dt=Math.min(0.05,(t-last)/1000);last=t;
   let f=0,s=0;
@@ -420,21 +467,59 @@ function loop(t){
   f-=touch.z;s+=touch.x;
   const l=Math.hypot(f,s);
   if(l>1){f/=l;s/=l;}
-  const sp=(keys.ShiftLeft||keys.ShiftRight||touch.sprint?10:5)*dt;
+  const sprint=keys.ShiftLeft||keys.ShiftRight||touch.sprint;
+  const sp=(sprint?SPRINT:WALK)*dt;
   const dx=(Math.sin(player.yaw)*-f+Math.cos(player.yaw)*s)*sp;
   const dz=(Math.cos(player.yaw)*-f-Math.sin(player.yaw)*s)*sp;
   if(!hits(player.x+dx,player.z))player.x+=dx;
   if(!hits(player.x,player.z+dz))player.z+=dz;
   player.x=Math.max(-995*S,Math.min(995*S,player.x));
   player.z=Math.max(-995*S,Math.min(995*S,player.z));
-  camera.position.set(player.x,player.y,player.z);
+  // jump and gravity (the floor is y = 0)
+  if((keys.Space||jumpTap)&&player.grounded){player.vy=JUMP;player.grounded=false;}
+  jumpTap=false;
+  player.y+=player.vy*dt;player.vy-=GRAV*dt;
+  if(player.y<=0){player.y=0;player.vy=0;player.grounded=true;}
+  // the character: turn to the way it moves, play idle / run / jump
+  const moving=l>0.05;
+  if(moving){
+    const want=Math.atan2(dx,dz);
+    let d=want-charYaw;
+    d=((d+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;
+    charYaw+=d*Math.min(1,dt*12);
+  }
+  const st=!player.grounded?'jump':(moving?'run':'idle');
+  animPhase+=dt*(st==='idle'?1:(sprint?1.15:0.8));
+  heroState=st;
+  hero.preset(heroState,animPhase);
+  hero.update(dt);
+  hero.root.position.set(player.x,player.y,player.z);
+  hero.root.rotation.y=charYaw;
+  // third-person camera behind the right shoulder (hip: 3.4 m, 0.55 m up, 0.40 m right)
+  const ex=player.x,ey=player.y+EYE,ez=player.z;
+  let cx=ex+Math.cos(player.yaw)*CAM_S+Math.sin(player.yaw)*CAM_D;
+  let cz=ez-Math.sin(player.yaw)*CAM_S+Math.cos(player.yaw)*CAM_D;
+  let cy=ey+CAM_H;
+  let ct=1;
+  for(let i=1;i<=8;i++){
+    const k=i/8;
+    if(inSolid(ex+(cx-ex)*k,ey+(cy-ey)*k,ez+(cz-ez)*k)){ct=(i-1)/8;break;}
+  }
+  if(ct<1){cx=ex+(cx-ex)*ct;cy=ey+(cy-ey)*ct;cz=ez+(cz-ez)*ct;}
+  if(cy<0.15*S)cy=0.15*S;
+  hero.root.visible=ct*CAM_D>1.2*S; // hide the body when the camera is squeezed in close
+  camera.position.set(cx,cy,cz);
   camera.rotation.order='YXZ';
   camera.rotation.y=player.yaw;
   camera.rotation.x=player.pitch;
   const dn=player.x<0?(player.z<0?D.yonkers.name:D.manhattan.name):(player.z<0?D.bronx.name:D.brooklyn.name);
   hud.textContent=dn+'  |  '+Math.round(player.x)+', '+Math.round(player.z);
   renderer.render(scene,camera);
-  if(!primed){primed=true;if(freeCityBuffers)freeCityBuffers();}
+  if(!primed){
+    primed=true;
+    if(freeCityBuffers)freeCityBuffers();
+    window.__game={player,hero,camera,renderer};
+  }
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
